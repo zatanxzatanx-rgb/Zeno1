@@ -1,0 +1,91 @@
+
+name: Build ZENO CHEAT IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Locate Project
+        id: project
+        run: |
+          PROJECT=$(find . -name "ThreeOneOSFive.xcodeproj" -type d | head -n 1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "Xcode project not found"
+            exit 1
+          fi
+
+          echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve Dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project "${{ steps.project.outputs.project }}" \
+            -scheme LYXRO
+
+      - name: Build IPA
+        run: |
+          set -o pipefail
+
+          xcodebuild archive \
+            -project "${{ steps.project.outputs.project }}" \
+            -scheme LYXRO \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/ZENO.xcarchive" \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.zenocheat.ios \
+            | tee "$RUNNER_TEMP/build.log"
+
+      - name: Package IPA
+        run: |
+          set -e
+
+          APP=$(find "$RUNNER_TEMP/ZENO.xcarchive/Products/Applications" \
+            -maxdepth 1 -name "*.app" -type d | head -n 1)
+
+          if [ -z "$APP" ]; then
+            echo "Build failed: APP not found"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+
+          cd "$RUNNER_TEMP"
+          zip -qry ZENO_CHEAT.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZENO-CHEAT-IPA
+          path: ${{ runner.temp }}/ZENO_CHEAT.ipa
+          retention-days: 7
+
+      - name: Upload Build Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZENO-BUILD-LOG
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
